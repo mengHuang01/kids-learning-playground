@@ -1,0 +1,1211 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#2d6a4f" />
+    <meta
+      name="description"
+      content="一个给孩子试玩的 Phaser H5/PWA 学习小游戏原型，包含数字配对、字母泡泡、记忆翻牌、加减闯关和找不同。"
+    />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <title>小小学习乐园</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family:
+          Inter, ui-rounded, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        background: #f4f0e6;
+        color: #1d2b24;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      #game {
+        width: 100%;
+        min-height: 100%;
+        margin: 0;
+      }
+
+      body {
+        min-height: 100dvh;
+        overflow: hidden;
+        background:
+          linear-gradient(120deg, rgba(70, 143, 127, 0.18), transparent 34%),
+          linear-gradient(240deg, rgba(238, 108, 77, 0.14), transparent 42%),
+          #f4f0e6;
+      }
+
+      #game {
+        height: 100dvh;
+        touch-action: none;
+      }
+
+      canvas {
+        display: block;
+      }
+
+      .fallback {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        text-align: center;
+        font-size: 16px;
+        line-height: 1.7;
+        color: #1d2b24;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game" aria-label="小小学习乐园游戏画布"></div>
+    <noscript>
+      <div class="fallback">这个试玩页需要开启 JavaScript 才能运行。</div>
+    </noscript>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+    <script>
+      (() => {
+        const palette = {
+          ink: 0x1d2b24,
+          muted: 0x5e6f66,
+          paper: 0xfffbef,
+          cream: 0xf4f0e6,
+          green: 0x2d6a4f,
+          mint: 0x95d5b2,
+          coral: 0xee6c4d,
+          yellow: 0xf2cc60,
+          blue: 0x457b9d,
+          sky: 0xa8dadc,
+          plum: 0x6d597a,
+          white: 0xffffff
+        };
+
+        const gameCatalog = {
+          numbers: { id: "numbers", title: "数字配对", desc: "数字和点点连起来", color: palette.green },
+          letters: { id: "letters", title: "字母泡泡", desc: "会移动的字母识别", color: palette.blue, badge: "动态" },
+          memory: { id: "memory", title: "记忆翻牌", desc: "观察和短时记忆", color: palette.plum },
+          math: { id: "math", title: "加减闯关", desc: "随机加减法题", color: palette.coral },
+          difference: { id: "difference", title: "找不同", desc: "图形观察训练", color: palette.yellow },
+          fruitcatch: { id: "fruitcatch", title: "接水果算数", desc: "移动篮子接答案", color: palette.green, badge: "动态" },
+          pinyin: { id: "pinyin", title: "拼音小火车", desc: "点移动的拼音车厢", color: palette.blue, badge: "动态" },
+          multiply: { id: "multiply", title: "乘法飞船", desc: "限时点正确答案", color: palette.coral, badge: "动态" }
+        };
+
+        const ageGroups = [
+          {
+            id: "kindergarten",
+            title: "幼儿园",
+            subtitle: "3-6 岁：认数字、认字母、记忆、手眼协调",
+            color: palette.green,
+            games: ["numbers", "letters", "memory", "fruitcatch"]
+          },
+          {
+            id: "lower",
+            title: "小学低年级",
+            subtitle: "1-3 年级：拼音、加减法、观察力、反应",
+            color: palette.blue,
+            games: ["pinyin", "math", "difference", "fruitcatch"]
+          },
+          {
+            id: "upper",
+            title: "小学高年级",
+            subtitle: "4-6 年级：乘法、心算、图形观察、速度",
+            color: palette.coral,
+            games: ["multiply", "math", "difference", "memory"]
+          }
+        ];
+
+        function shuffle(items) {
+          const copy = items.slice();
+          for (let i = copy.length - 1; i > 0; i -= 1) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [copy[i], copy[j]] = [copy[j], copy[i]];
+          }
+          return copy;
+        }
+
+        function clamp(value, min, max) {
+          return Math.max(min, Math.min(max, value));
+        }
+
+        class KidsGameScene extends Phaser.Scene {
+          constructor() {
+            super("KidsGameScene");
+            this.view = "home";
+            this.level = 1;
+            this.score = 0;
+            this.selection = null;
+            this.busy = false;
+            this.cards = [];
+            this.bubbles = [];
+            this.fruits = [];
+            this.trainCards = [];
+            this.answerCards = [];
+            this.stageId = "kindergarten";
+          }
+
+          preload() {
+            this.load.image(
+              "kid_icon",
+              "data:image/svg+xml;charset=utf-8," +
+                encodeURIComponent(`
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+                    <rect width="160" height="160" rx="34" fill="#fffbef"/>
+                    <circle cx="80" cy="58" r="34" fill="#f2cc60"/>
+                    <circle cx="67" cy="54" r="5" fill="#1d2b24"/>
+                    <circle cx="93" cy="54" r="5" fill="#1d2b24"/>
+                    <path d="M62 75c10 11 26 11 36 0" fill="none" stroke="#1d2b24" stroke-width="6" stroke-linecap="round"/>
+                    <path d="M36 128c8-32 80-32 88 0" fill="#95d5b2"/>
+                    <path d="M48 35c16-22 56-22 72 0-11-4-23-5-36 1-12-7-25-6-36-1z" fill="#ee6c4d"/>
+                  </svg>
+                `)
+            );
+          }
+
+          create() {
+            this.cameras.main.setBackgroundColor("#f4f0e6");
+            this.root = this.add.container(0, 0);
+            this.fx = this.add.container(0, 0);
+            this.input.on("pointerdown", () => {
+              if (this.view === "letters") this.tryLetterTap();
+            });
+            this.input.on("pointermove", (pointer) => {
+              if (this.view === "fruitcatch" && this.basket) {
+                const { width, margin } = this.bounds();
+                this.basket.x = clamp(pointer.x, margin + 38, width - margin - 38);
+              }
+            });
+            this.scale.on("resize", () => this.redrawCurrent());
+            this.showHome();
+          }
+
+          update(time, delta) {
+            if (this.view === "fruitcatch") this.updateFruitCatch(delta);
+            if (this.view === "pinyin") this.updateTrainCards(delta);
+            if (this.view === "multiply") this.updateAnswerCards(delta);
+          }
+
+          redrawCurrent() {
+            const view = this.view;
+            if (view === "home") this.showHome();
+            if (view === "stage") this.showStage(this.stageId);
+            if (view === "numbers") this.showNumberMatch(true);
+            if (view === "letters") this.showLetterBubbles(true);
+            if (view === "memory") this.showMemoryCards(true);
+            if (view === "math") this.showMathQuest(true);
+            if (view === "difference") this.showSpotDifference(true);
+            if (view === "fruitcatch") this.showFruitCatch(true);
+            if (view === "pinyin") this.showPinyinTrain(true);
+            if (view === "multiply") this.showMultiplyRocket(true);
+          }
+
+          clearRoot() {
+            if (this.fruitTimer) this.fruitTimer.remove(false);
+            if (this.trainTimer) this.trainTimer.remove(false);
+            if (this.answerTimer) this.answerTimer.remove(false);
+            this.fruitTimer = null;
+            this.trainTimer = null;
+            this.answerTimer = null;
+            this.root.removeAll(true);
+            this.fx.removeAll(true);
+            this.bubbles = [];
+            this.fruits = [];
+            this.trainCards = [];
+            this.answerCards = [];
+            this.basket = null;
+            this.selection = null;
+            this.busy = false;
+          }
+
+          bounds() {
+            const width = this.scale.width;
+            const height = this.scale.height;
+            const margin = clamp(Math.min(width, height) * 0.045, 16, 42);
+            return { width, height, margin, centerX: width / 2, centerY: height / 2 };
+          }
+
+          text(x, y, value, size, color = palette.ink, weight = "700", origin = 0.5) {
+            const node = this.add
+              .text(x, y, value, {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: `${size}px`,
+                fontStyle: weight === "700" || weight === "800" ? "bold" : "",
+                color: `#${color.toString(16).padStart(6, "0")}`,
+                align: "center"
+              })
+              .setOrigin(Array.isArray(origin) ? origin[0] : origin, Array.isArray(origin) ? origin[1] : origin);
+            this.root.add(node);
+            return node;
+          }
+
+          roundedRect(x, y, width, height, radius, fill, stroke = 0, alpha = 1) {
+            const g = this.add.graphics();
+            g.fillStyle(fill, alpha);
+            g.fillRoundedRect(x, y, width, height, radius);
+            if (stroke) {
+              g.lineStyle(2, stroke, 1);
+              g.strokeRoundedRect(x, y, width, height, radius);
+            }
+            this.root.add(g);
+            return g;
+          }
+
+          makeButton(x, y, width, height, label, sublabel, color, onClick) {
+            const container = this.add.container(x, y);
+            const bg = this.add.graphics();
+            bg.fillStyle(palette.white, 0.92);
+            bg.fillRoundedRect(-width / 2, -height / 2, width, height, 8);
+            bg.lineStyle(2, color, 0.62);
+            bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 8);
+            const dot = this.add.graphics();
+            dot.fillStyle(color, 1);
+            dot.fillCircle(-width / 2 + 28, -height / 2 + 28, 14);
+            dot.fillStyle(palette.white, 0.9);
+            dot.fillCircle(-width / 2 + 33, -height / 2 + 23, 4);
+            const title = this.add
+              .text(-width / 2 + 56, -16, label, {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: `${clamp(width * 0.09, 18, 25)}px`,
+                fontStyle: "700",
+                color: "#1d2b24"
+              })
+              .setOrigin(0, 0.5);
+            const desc = this.add
+              .text(-width / 2 + 56, 18, sublabel, {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: `${clamp(width * 0.045, 12, 15)}px`,
+                color: "#5e6f66"
+              })
+              .setOrigin(0, 0.5);
+            container.add([bg, dot, title, desc]);
+            container.setSize(width, height);
+            container.setInteractive({ useHandCursor: true });
+            container.on("pointerover", () => bg.setAlpha(0.86));
+            container.on("pointerout", () => bg.setAlpha(1));
+            container.on("pointerdown", () => {
+              this.tweens.add({
+                targets: container,
+                scale: 0.97,
+                duration: 70,
+                yoyo: true,
+                onComplete: onClick
+              });
+            });
+            this.root.add(container);
+            return container;
+          }
+
+          topBar(title, subtitle = "") {
+            const { width, margin } = this.bounds();
+            this.text(margin, margin + 6, "‹ 返回", 18, palette.green, "700", [0, 0]).setInteractive({
+              useHandCursor: true
+            }).on("pointerdown", () => this.goBack());
+            this.text(width / 2, margin + 10, title, clamp(width * 0.052, 24, 34), palette.ink);
+            if (subtitle) this.text(width / 2, margin + 48, subtitle, 15, palette.muted, "500");
+          }
+
+          goBack() {
+            if (this.view === "stage") {
+              this.showHome();
+              return;
+            }
+            this.showStage(this.stageId || "kindergarten");
+          }
+
+          startGame(id) {
+            if (id === "numbers") this.showNumberMatch();
+            if (id === "letters") this.showLetterBubbles();
+            if (id === "memory") this.showMemoryCards();
+            if (id === "math") this.showMathQuest();
+            if (id === "difference") this.showSpotDifference();
+            if (id === "fruitcatch") this.showFruitCatch();
+            if (id === "pinyin") this.showPinyinTrain();
+            if (id === "multiply") this.showMultiplyRocket();
+          }
+
+          showHome() {
+            this.view = "home";
+            this.level = 1;
+            this.score = 0;
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            const heroSize = clamp(width * 0.22, 78, 116);
+            const hero = this.add.image(centerX, margin + heroSize / 2, "kid_icon").setDisplaySize(heroSize, heroSize);
+            this.root.add(hero);
+            this.text(centerX, margin + heroSize + 34, "小小学习乐园", clamp(width * 0.075, 32, 54), palette.ink);
+            this.text(
+              centerX,
+              margin + heroSize + 76,
+              "按年龄阶段选择，静态练习和动态闯关都有",
+              clamp(width * 0.03, 14, 19),
+              palette.muted,
+              "500"
+            );
+
+            const columns = width < 820 ? 1 : 3;
+            const cardW = columns === 1 ? width - margin * 2 : Math.min(300, (width - margin * 4) / 3);
+            const cardH = clamp(height * 0.13, 90, 112);
+            const gridTop = margin + heroSize + 120;
+            const gap = 14;
+            ageGroups.forEach((item, index) => {
+              const row = Math.floor(index / columns);
+              const col = index % columns;
+              const totalW = columns * cardW + (columns - 1) * gap;
+              const x = centerX - totalW / 2 + cardW / 2 + col * (cardW + gap);
+              const y = gridTop + cardH / 2 + row * (cardH + gap);
+              this.makeButton(x, y, cardW, cardH, item.title, item.subtitle, item.color, () => {
+                this.showStage(item.id);
+              });
+            });
+
+            const footerY = height - margin - 22;
+            this.text(centerX, footerY, "动态玩法会移动、倒计时或随机出题；全部仍是静态前端文件", 13, palette.muted, "500");
+          }
+
+          showStage(stageId) {
+            this.view = "stage";
+            this.stageId = stageId;
+            this.level = 1;
+            this.score = 0;
+            this.clearRoot();
+            const group = ageGroups.find((item) => item.id === stageId) || ageGroups[0];
+            const { width, height, margin, centerX } = this.bounds();
+            this.topBar(group.title, group.subtitle);
+            const columns = width < 700 ? 1 : 2;
+            const cardW = columns === 1 ? width - margin * 2 : Math.min(340, (width - margin * 3) / 2);
+            const cardH = clamp(height * 0.12, 82, 98);
+            const gap = 14;
+            const gridTop = margin + 112;
+            group.games.forEach((gameId, index) => {
+              const item = gameCatalog[gameId];
+              const row = Math.floor(index / columns);
+              const col = index % columns;
+              const totalW = columns * cardW + (columns - 1) * gap;
+              const x = centerX - totalW / 2 + cardW / 2 + col * (cardW + gap);
+              const y = gridTop + cardH / 2 + row * (cardH + gap);
+              this.makeButton(x, y, cardW, cardH, item.title, item.desc, item.color, () => this.startGame(item.id));
+              if (item.badge) {
+                this.text(x + cardW / 2 - 54, y - cardH / 2 + 16, item.badge, 13, item.color, "700");
+              }
+            });
+            this.text(centerX, height - margin - 22, "可以继续增加英语、汉字、几何、生活常识等模块", 13, palette.muted, "500");
+          }
+
+          praise(text = "做对了！") {
+            const { centerX, centerY } = this.bounds();
+            const label = this.add
+              .text(centerX, centerY - 24, text, {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: "34px",
+                fontStyle: "800",
+                color: "#2d6a4f",
+                stroke: "#fffbef",
+                strokeThickness: 5
+              })
+              .setOrigin(0.5);
+            this.fx.add(label);
+            this.tweens.add({
+              targets: label,
+              y: label.y - 56,
+              alpha: 0,
+              duration: 900,
+              ease: "Cubic.easeOut",
+              onComplete: () => label.destroy()
+            });
+          }
+
+          miss(text = "再试一次") {
+            const { centerX, centerY } = this.bounds();
+            const label = this.add
+              .text(centerX, centerY - 24, text, {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: "28px",
+                fontStyle: "800",
+                color: "#ee6c4d",
+                stroke: "#fffbef",
+                strokeThickness: 5
+              })
+              .setOrigin(0.5);
+            this.fx.add(label);
+            this.tweens.add({
+              targets: label,
+              scale: 1.12,
+              alpha: 0,
+              duration: 620,
+              onComplete: () => label.destroy()
+            });
+          }
+
+          showNumberMatch(redraw = false) {
+            if (!redraw) {
+              this.level = 1;
+              this.score = 0;
+            }
+            this.view = "numbers";
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            this.topBar("数字配对", "先点数字，再点相同数量的点点");
+            this.text(centerX, margin + 82, `已完成 ${this.score}/6`, 18, palette.muted, "600");
+            const count = 4;
+            const values = shuffle([1, 2, 3, 4, 5, 6]).slice(0, count).sort((a, b) => a - b);
+            const dots = shuffle(values);
+            const isSmall = width < 700;
+            const tileW = isSmall ? Math.min(132, (width - margin * 2 - 18) / 2) : 136;
+            const tileH = 92;
+            const leftX = isSmall ? margin + tileW / 2 : centerX - 170;
+            const rightX = isSmall ? width - margin - tileW / 2 : centerX + 170;
+            const startY = margin + 135;
+            const gapY = clamp((height - startY - margin - tileH) / (count - 1), 92, 122);
+
+            values.forEach((value, i) => {
+              const y = startY + i * gapY;
+              const btn = this.numberTile(leftX, y, tileW, tileH, `${value}`, palette.green);
+              btn.kind = "number";
+              btn.value = value;
+            });
+            dots.forEach((value, i) => {
+              const y = startY + i * gapY;
+              const btn = this.dotTile(rightX, y, tileW, tileH, value);
+              btn.kind = "dots";
+              btn.value = value;
+            });
+          }
+
+          numberTile(x, y, width, height, label, color) {
+            const c = this.add.container(x, y);
+            const bg = this.add.graphics();
+            bg.fillStyle(palette.white, 0.94);
+            bg.fillRoundedRect(-width / 2, -height / 2, width, height, 8);
+            bg.lineStyle(2, color, 0.75);
+            bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 8);
+            const t = this.add
+              .text(0, 0, label, {
+                fontFamily: "Inter, system-ui, sans-serif",
+                fontSize: "48px",
+                fontStyle: "800",
+                color: "#1d2b24"
+              })
+              .setOrigin(0.5);
+            c.add([bg, t]);
+            c.setSize(width, height);
+            c.setInteractive({ useHandCursor: true });
+            c.on("pointerdown", () => this.pickMatch(c, bg));
+            this.root.add(c);
+            return c;
+          }
+
+          dotTile(x, y, width, height, value) {
+            const c = this.add.container(x, y);
+            const bg = this.add.graphics();
+            bg.fillStyle(palette.white, 0.94);
+            bg.fillRoundedRect(-width / 2, -height / 2, width, height, 8);
+            bg.lineStyle(2, palette.blue, 0.75);
+            bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 8);
+            const dots = this.add.graphics();
+            dots.fillStyle(palette.coral, 1);
+            const positions = [
+              [0, 0],
+              [-18, -13],
+              [18, -13],
+              [-18, 13],
+              [18, 13],
+              [0, -22]
+            ];
+            positions.slice(0, value).forEach(([dx, dy]) => dots.fillCircle(dx, dy, 8));
+            c.add([bg, dots]);
+            c.setSize(width, height);
+            c.setInteractive({ useHandCursor: true });
+            c.on("pointerdown", () => this.pickMatch(c, bg));
+            this.root.add(c);
+            return c;
+          }
+
+          pickMatch(tile, bg) {
+            if (this.busy || tile.matched) return;
+            if (!this.selection) {
+              this.selection = tile;
+              bg.clear();
+              bg.fillStyle(0xe9f7ef, 1);
+              bg.fillRoundedRect(-tile.width / 2, -tile.height / 2, tile.width, tile.height, 8);
+              bg.lineStyle(4, palette.green, 1);
+              bg.strokeRoundedRect(-tile.width / 2, -tile.height / 2, tile.width, tile.height, 8);
+              return;
+            }
+            if (this.selection === tile) return;
+            const good = this.selection.kind !== tile.kind && this.selection.value === tile.value;
+            if (good) {
+              this.selection.matched = true;
+              tile.matched = true;
+              this.score += 1;
+              this.praise();
+              this.tweens.add({
+                targets: [this.selection, tile],
+                alpha: 0.3,
+                scale: 0.92,
+                duration: 260
+              });
+              this.selection = null;
+              if (this.score >= 6) {
+                this.time.delayedCall(520, () => this.showHome());
+              } else {
+                this.time.delayedCall(520, () => this.showNumberMatch(true));
+              }
+            } else {
+              this.miss();
+              this.selection = null;
+              this.time.delayedCall(360, () => this.showNumberMatch(true));
+            }
+          }
+
+          showLetterBubbles(redraw = false) {
+            if (!redraw) {
+              this.level = 1;
+              this.score = 0;
+            }
+            this.view = "letters";
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+            this.targetLetter = Phaser.Utils.Array.GetRandom(letters.slice(0, 12));
+            this.topBar("字母泡泡", "点中目标字母，泡泡会越来越快");
+            this.text(centerX, margin + 88, `目标：${this.targetLetter}    得分：${this.score}/10`, 22, palette.ink, "800");
+            this.roundedRect(margin, margin + 120, width - margin * 2, height - margin * 2 - 130, 8, 0xfffbef, 0xa8dadc, 0.54);
+            this.spawnBubbles();
+          }
+
+          spawnBubbles() {
+            const { width, height, margin } = this.bounds();
+            const letters = shuffle("ABCDEFGHIJKL".split(""));
+            const pool = shuffle([this.targetLetter, ...letters.slice(0, 6)]).slice(0, 7);
+            pool.forEach((letter, i) => {
+              const x = margin + 38 + ((width - margin * 2 - 76) / Math.max(1, pool.length - 1)) * i;
+              const y = margin + 165 + Math.random() * 60;
+              const radius = clamp(width * 0.045, 30, 42);
+              const c = this.add.container(x, y);
+              const g = this.add.graphics();
+              g.fillStyle(letter === this.targetLetter ? palette.yellow : palette.sky, 0.95);
+              g.fillCircle(0, 0, radius);
+              g.lineStyle(3, palette.white, 0.9);
+              g.strokeCircle(0, 0, radius);
+              const t = this.add
+                .text(0, 0, letter, {
+                  fontFamily: "Inter, system-ui, sans-serif",
+                  fontSize: `${Math.round(radius * 0.92)}px`,
+                  fontStyle: "800",
+                  color: "#1d2b24"
+                })
+                .setOrigin(0.5);
+              c.add([g, t]);
+              c.letter = letter;
+              c.radius = radius;
+              c.setSize(radius * 2, radius * 2);
+              c.setInteractive({ useHandCursor: true });
+              c.on("pointerdown", () => this.hitBubble(c));
+              this.root.add(c);
+              this.bubbles.push(c);
+              this.tweens.add({
+                targets: c,
+                y: height - margin - radius,
+                duration: 4300 - this.score * 190 + Math.random() * 700,
+                ease: "Sine.easeInOut",
+                yoyo: true,
+                repeat: -1
+              });
+            });
+          }
+
+          hitBubble(bubble) {
+            if (this.busy) return;
+            if (bubble.letter === this.targetLetter) {
+              this.score += 1;
+              this.praise("找到了！");
+              this.tweens.add({
+                targets: bubble,
+                scale: 1.45,
+                alpha: 0,
+                duration: 220
+              });
+              this.time.delayedCall(320, () => {
+                if (this.score >= 10) this.showHome();
+                else this.showLetterBubbles(true);
+              });
+            } else {
+              this.miss("不是这个");
+              this.tweens.add({
+                targets: bubble,
+                x: bubble.x + 8,
+                duration: 60,
+                yoyo: true,
+                repeat: 3
+              });
+            }
+          }
+
+          tryLetterTap() {}
+
+          showMemoryCards(redraw = false) {
+            if (!redraw) {
+              this.level = 1;
+              this.score = 0;
+            }
+            this.view = "memory";
+            this.clearRoot();
+            this.cards = [];
+            this.flipped = [];
+            const { width, height, margin, centerX } = this.bounds();
+            this.topBar("记忆翻牌", "翻出两个一样的图形");
+            this.text(centerX, margin + 82, `配对 ${this.score}/4`, 18, palette.muted, "600");
+            const symbols = ["★", "●", "▲", "■"];
+            const values = shuffle([...symbols, ...symbols]);
+            const cols = width < 560 ? 2 : 4;
+            const rows = Math.ceil(values.length / cols);
+            const gap = 12;
+            const card = Math.min(108, (width - margin * 2 - gap * (cols - 1)) / cols, (height - margin * 2 - 140 - gap * (rows - 1)) / rows);
+            const gridW = cols * card + (cols - 1) * gap;
+            const startX = centerX - gridW / 2 + card / 2;
+            const startY = margin + 142 + card / 2;
+            values.forEach((value, index) => {
+              const col = index % cols;
+              const row = Math.floor(index / cols);
+              this.makeMemoryCard(startX + col * (card + gap), startY + row * (card + gap), card, value);
+            });
+          }
+
+          makeMemoryCard(x, y, size, value) {
+            const c = this.add.container(x, y);
+            const bg = this.add.graphics();
+            const label = this.add
+              .text(0, 0, "?", {
+                fontFamily: "Inter, system-ui, sans-serif",
+                fontSize: `${Math.round(size * 0.46)}px`,
+                fontStyle: "800",
+                color: "#ffffff"
+              })
+              .setOrigin(0.5);
+            const drawBack = () => {
+              bg.clear();
+              bg.fillStyle(palette.green, 1);
+              bg.fillRoundedRect(-size / 2, -size / 2, size, size, 8);
+              bg.lineStyle(3, palette.white, 0.8);
+              bg.strokeRoundedRect(-size / 2 + 4, -size / 2 + 4, size - 8, size - 8, 8);
+              label.setText("?").setColor("#ffffff");
+            };
+            const drawFace = () => {
+              bg.clear();
+              bg.fillStyle(palette.white, 1);
+              bg.fillRoundedRect(-size / 2, -size / 2, size, size, 8);
+              bg.lineStyle(3, palette.plum, 0.75);
+              bg.strokeRoundedRect(-size / 2, -size / 2, size, size, 8);
+              label.setText(value).setColor("#6d597a");
+            };
+            drawBack();
+            c.add([bg, label]);
+            c.value = value;
+            c.drawBack = drawBack;
+            c.drawFace = drawFace;
+            c.setSize(size, size);
+            c.setInteractive({ useHandCursor: true });
+            c.on("pointerdown", () => this.flipCard(c));
+            this.cards.push(c);
+            this.root.add(c);
+          }
+
+          flipCard(card) {
+            if (this.busy || card.open || card.done) return;
+            card.open = true;
+            card.drawFace();
+            this.flipped.push(card);
+            if (this.flipped.length < 2) return;
+            this.busy = true;
+            const [a, b] = this.flipped;
+            if (a.value === b.value) {
+              a.done = true;
+              b.done = true;
+              this.score += 1;
+              this.praise("一对！");
+              this.tweens.add({ targets: [a, b], scale: 0.94, alpha: 0.45, duration: 240 });
+              this.time.delayedCall(420, () => {
+                this.flipped = [];
+                this.busy = false;
+                if (this.score >= 4) this.time.delayedCall(380, () => this.showHome());
+              });
+            } else {
+              this.miss("记住位置");
+              this.time.delayedCall(720, () => {
+                a.open = false;
+                b.open = false;
+                a.drawBack();
+                b.drawBack();
+                this.flipped = [];
+                this.busy = false;
+              });
+            }
+          }
+
+          showMathQuest(redraw = false) {
+            if (!redraw) {
+              this.level = 1;
+              this.score = 0;
+            }
+            this.view = "math";
+            this.clearRoot();
+            const { width, height, margin, centerX, centerY } = this.bounds();
+            this.topBar("加减闯关", "选出正确答案");
+            const max = 5 + Math.floor(this.score / 2) * 3;
+            const a = Phaser.Math.Between(1, max);
+            const b = Phaser.Math.Between(1, max);
+            const add = Math.random() > 0.35 || a < b;
+            const left = add ? a : Math.max(a, b);
+            const right = add ? b : Math.min(a, b);
+            const answer = add ? left + right : left - right;
+            this.mathAnswer = answer;
+            this.text(centerX, margin + 86, `第 ${this.score + 1}/8 题`, 18, palette.muted, "600");
+            this.roundedRect(margin, margin + 124, width - margin * 2, clamp(height * 0.24, 138, 200), 8, 0xfffbef, palette.coral, 0.88);
+            this.text(
+              centerX,
+              margin + 124 + clamp(height * 0.12, 69, 100),
+              `${left} ${add ? "+" : "-"} ${right} = ?`,
+              clamp(width * 0.12, 52, 86),
+              palette.ink,
+              "800"
+            );
+            const options = shuffle([answer, answer + Phaser.Math.Between(1, 3), Math.max(0, answer - Phaser.Math.Between(1, 3))]).filter(
+              (v, idx, arr) => arr.indexOf(v) === idx
+            );
+            while (options.length < 3) options.push(answer + options.length + 2);
+            const buttonW = Math.min(166, (width - margin * 2 - 24) / 3);
+            const buttonY = centerY + clamp(height * 0.16, 92, 140);
+            options.slice(0, 3).forEach((value, i) => {
+              const x = centerX - buttonW - 12 + i * (buttonW + 12);
+              this.makeAnswerButton(x, buttonY, buttonW, 86, value);
+            });
+          }
+
+          makeAnswerButton(x, y, width, height, value) {
+            const c = this.add.container(x, y);
+            const bg = this.add.graphics();
+            bg.fillStyle(palette.white, 0.95);
+            bg.fillRoundedRect(-width / 2, -height / 2, width, height, 8);
+            bg.lineStyle(3, palette.coral, 0.72);
+            bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 8);
+            const label = this.add
+              .text(0, 0, String(value), {
+                fontFamily: "Inter, system-ui, sans-serif",
+                fontSize: "42px",
+                fontStyle: "800",
+                color: "#1d2b24"
+              })
+              .setOrigin(0.5);
+            c.add([bg, label]);
+            c.setSize(width, height);
+            c.setInteractive({ useHandCursor: true });
+            c.on("pointerdown", () => {
+              if (value === this.mathAnswer) {
+                this.score += 1;
+                this.praise("答对了！");
+                this.time.delayedCall(420, () => {
+                  if (this.score >= 8) this.showHome();
+                  else this.showMathQuest(true);
+                });
+              } else {
+                this.miss("再算一算");
+                this.tweens.add({ targets: c, x: c.x + 9, duration: 55, yoyo: true, repeat: 3 });
+              }
+            });
+            this.root.add(c);
+          }
+
+          showFruitCatch(redraw = false) {
+            if (!redraw) {
+              this.score = 0;
+              this.misses = 0;
+            }
+            this.view = "fruitcatch";
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            this.topBar("接水果算数", "移动篮子，只接正确答案");
+            this.createFruitQuestion();
+            this.fruitStatusText = this.text(centerX, margin + 86, `得分 ${this.score}/8    失误 ${this.misses || 0}/3`, 18, palette.muted, "600");
+            this.questionText = this.text(centerX, margin + 124, this.fruitPrompt, clamp(width * 0.07, 30, 48), palette.ink, "800");
+            this.roundedRect(margin, margin + 160, width - margin * 2, height - margin * 2 - 170, 8, 0xfffbef, 0x95d5b2, 0.52);
+            this.basket = this.makeBasket(centerX, height - margin - 56);
+            this.fruitTimer = this.time.addEvent({
+              delay: 760,
+              loop: true,
+              callback: () => this.spawnFruit()
+            });
+            for (let i = 0; i < 4; i += 1) this.spawnFruit(-i * 120);
+          }
+
+          createFruitQuestion() {
+            if (this.stageId === "kindergarten") {
+              this.fruitAnswer = Phaser.Math.Between(1, 9);
+              this.fruitPrompt = `接住数字 ${this.fruitAnswer}`;
+            } else {
+              const upper = this.stageId === "upper";
+              const a = Phaser.Math.Between(upper ? 2 : 1, upper ? 9 : 12);
+              const b = Phaser.Math.Between(upper ? 2 : 1, upper ? 9 : 9);
+              if (upper && Math.random() > 0.35) {
+                this.fruitAnswer = a * b;
+                this.fruitPrompt = `${a} × ${b} = ?`;
+              } else {
+                const add = Math.random() > 0.35 || a < b;
+                const left = add ? a : Math.max(a, b);
+                const right = add ? b : Math.min(a, b);
+                this.fruitAnswer = add ? left + right : left - right;
+                this.fruitPrompt = `${left} ${add ? "+" : "-"} ${right} = ?`;
+              }
+            }
+            this.fruitOptions = [this.fruitAnswer];
+            while (this.fruitOptions.length < 5) {
+              const offset = Phaser.Math.Between(-5, 8);
+              const value = Math.max(0, this.fruitAnswer + offset + this.fruitOptions.length);
+              if (!this.fruitOptions.includes(value)) this.fruitOptions.push(value);
+            }
+          }
+
+          makeBasket(x, y) {
+            const c = this.add.container(x, y);
+            const g = this.add.graphics();
+            g.fillStyle(palette.coral, 1);
+            g.fillRoundedRect(-48, -20, 96, 42, 8);
+            g.lineStyle(5, palette.green, 1);
+            g.beginPath();
+            g.arc(0, -18, 40, Math.PI, 0);
+            g.strokePath();
+            const label = this.add
+              .text(0, 3, "篮子", {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: "16px",
+                fontStyle: "bold",
+                color: "#ffffff"
+              })
+              .setOrigin(0.5);
+            c.add([g, label]);
+            c.setSize(96, 54);
+            this.root.add(c);
+            return c;
+          }
+
+          spawnFruit(yOffset = 0) {
+            if (this.view !== "fruitcatch") return;
+            const { width, margin } = this.bounds();
+            const radius = 25;
+            const x = Phaser.Math.Between(margin + radius, width - margin - radius);
+            const value = Math.random() < 0.42 ? this.fruitAnswer : Phaser.Utils.Array.GetRandom(this.fruitOptions);
+            const c = this.add.container(x, margin + 150 + yOffset);
+            const g = this.add.graphics();
+            const colors = [palette.yellow, palette.mint, palette.sky, palette.coral];
+            g.fillStyle(Phaser.Utils.Array.GetRandom(colors), 1);
+            g.fillCircle(0, 0, radius);
+            g.fillStyle(palette.green, 1);
+            g.fillEllipse(8, -24, 18, 8);
+            const t = this.add
+              .text(0, 1, String(value), {
+                fontFamily: "Inter, system-ui, sans-serif",
+                fontSize: "22px",
+                fontStyle: "800",
+                color: "#1d2b24"
+              })
+              .setOrigin(0.5);
+            c.add([g, t]);
+            c.value = value;
+            c.speed = 118 + this.score * 10 + Math.random() * 32;
+            c.setSize(radius * 2, radius * 2);
+            this.root.add(c);
+            this.fruits.push(c);
+          }
+
+          updateFruitCatch(delta) {
+            if (!this.basket) return;
+            const { height, margin } = this.bounds();
+            const basketBounds = this.basket.getBounds();
+            this.fruits = this.fruits.filter((fruit) => {
+              if (!fruit.active) return false;
+              fruit.y += fruit.speed * (delta / 1000);
+              if (Phaser.Geom.Intersects.RectangleToRectangle(fruit.getBounds(), basketBounds)) {
+                const correct = fruit.value === this.fruitAnswer;
+                fruit.destroy();
+                if (correct) {
+                  this.score += 1;
+                  this.praise("接到了！");
+                  this.createFruitQuestion();
+                  if (this.questionText) this.questionText.setText(this.fruitPrompt);
+                  if (this.fruitStatusText) this.fruitStatusText.setText(`得分 ${this.score}/8    失误 ${this.misses || 0}/3`);
+                  if (this.score >= 8) this.time.delayedCall(360, () => this.showStage(this.stageId));
+                } else {
+                  this.misses = (this.misses || 0) + 1;
+                  this.miss("接错了");
+                  if (this.fruitStatusText) this.fruitStatusText.setText(`得分 ${this.score}/8    失误 ${this.misses}/3`);
+                  if (this.misses >= 3) this.time.delayedCall(420, () => this.showFruitCatch());
+                }
+                return false;
+              }
+              if (fruit.y > height - margin - 20) {
+                fruit.destroy();
+                return false;
+              }
+              return true;
+            });
+          }
+
+          showPinyinTrain(redraw = false) {
+            if (!redraw) this.score = 0;
+            this.view = "pinyin";
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            const pairs = [
+              ["妈", "ma"],
+              ["爸", "ba"],
+              ["米", "mi"],
+              ["土", "tu"],
+              ["火", "huo"],
+              ["山", "shan"],
+              ["水", "shui"],
+              ["月", "yue"]
+            ];
+            const target = Phaser.Utils.Array.GetRandom(pairs);
+            this.pinyinChar = target[0];
+            this.pinyinAnswer = target[1];
+            this.pinyinOptions = shuffle([this.pinyinAnswer, ...pairs.map((item) => item[1]).filter((item) => item !== this.pinyinAnswer)]).slice(0, 5);
+            this.topBar("拼音小火车", "点中正在移动的正确拼音");
+            this.text(centerX, margin + 84, `给「${this.pinyinChar}」找拼音    ${this.score}/8`, 22, palette.ink, "800");
+            this.roundedRect(margin, margin + 126, width - margin * 2, height - margin * 2 - 140, 8, 0xfffbef, 0x457b9d, 0.5);
+            this.spawnTrainCards();
+          }
+
+          spawnTrainCards() {
+            const { width, margin, centerY } = this.bounds();
+            this.pinyinOptions.forEach((value, index) => {
+              const card = this.makeMovingCard(margin + 58 + index * 108, centerY - 80 + (index % 2) * 76, 92, 54, value, palette.blue);
+              card.value = value;
+              card.speed = 66 + index * 9 + this.score * 3;
+              card.on("pointerdown", () => {
+                if (card.value === this.pinyinAnswer) {
+                  this.score += 1;
+                  this.praise("读对了！");
+                  this.time.delayedCall(260, () => {
+                    if (this.score >= 8) this.showStage(this.stageId);
+                    else this.showPinyinTrain(true);
+                  });
+                } else {
+                  this.miss("再听一遍");
+                }
+              });
+              this.trainCards.push(card);
+            });
+          }
+
+          updateTrainCards(delta) {
+            const { width, margin } = this.bounds();
+            this.trainCards.forEach((card) => {
+              card.x += card.speed * (delta / 1000);
+              if (card.x > width + 70) card.x = margin - 70;
+            });
+          }
+
+          showMultiplyRocket(redraw = false) {
+            if (!redraw) this.score = 0;
+            this.view = "multiply";
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            const a = Phaser.Math.Between(2, 9);
+            const b = Phaser.Math.Between(2, 9);
+            this.multiplyAnswer = a * b;
+            const options = [this.multiplyAnswer];
+            while (options.length < 5) {
+              const value = Phaser.Math.Between(4, 81);
+              if (!options.includes(value)) options.push(value);
+            }
+            this.multiplyOptions = shuffle(options);
+            this.topBar("乘法飞船", "飞船会移动，点正确答案");
+            this.text(centerX, margin + 84, `${a} × ${b} = ?    ${this.score}/8`, 24, palette.ink, "800");
+            this.roundedRect(margin, margin + 126, width - margin * 2, height - margin * 2 - 140, 8, 0xfffbef, 0xee6c4d, 0.44);
+            this.multiplyOptions.forEach((value, index) => {
+              const x = margin + 70 + index * Math.max(96, (width - margin * 2 - 140) / 4);
+              const y = margin + 174 + (index % 3) * 74;
+              const card = this.makeMovingCard(x, y, 86, 52, String(value), palette.coral);
+              card.value = value;
+              card.speed = 84 + index * 11 + this.score * 4;
+              card.on("pointerdown", () => {
+                if (card.value === this.multiplyAnswer) {
+                  this.score += 1;
+                  this.praise("命中！");
+                  this.time.delayedCall(260, () => {
+                    if (this.score >= 8) this.showStage(this.stageId);
+                    else this.showMultiplyRocket(true);
+                  });
+                } else {
+                  this.miss("不是它");
+                }
+              });
+              this.answerCards.push(card);
+            });
+          }
+
+          updateAnswerCards(delta) {
+            const { width, margin } = this.bounds();
+            this.answerCards.forEach((card) => {
+              card.x += card.speed * (delta / 1000);
+              card.rotation = Math.sin(card.x * 0.02) * 0.04;
+              if (card.x > width + 70) card.x = margin - 70;
+            });
+          }
+
+          makeMovingCard(x, y, width, height, label, color) {
+            const c = this.add.container(x, y);
+            const bg = this.add.graphics();
+            bg.fillStyle(palette.white, 0.95);
+            bg.fillRoundedRect(-width / 2, -height / 2, width, height, 8);
+            bg.lineStyle(3, color, 0.75);
+            bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 8);
+            const nose = this.add.graphics();
+            nose.fillStyle(color, 1);
+            nose.fillTriangle(width / 2 - 2, -height / 2 + 8, width / 2 + 20, 0, width / 2 - 2, height / 2 - 8);
+            const t = this.add
+              .text(0, 0, label, {
+                fontFamily: '"PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif',
+                fontSize: "22px",
+                fontStyle: "800",
+                color: "#1d2b24"
+              })
+              .setOrigin(0.5);
+            c.add([bg, nose, t]);
+            c.setSize(width + 20, height);
+            c.setInteractive({ useHandCursor: true });
+            this.root.add(c);
+            return c;
+          }
+
+          showSpotDifference(redraw = false) {
+            if (!redraw) {
+              this.level = 1;
+              this.score = 0;
+            }
+            this.view = "difference";
+            this.clearRoot();
+            const { width, height, margin, centerX } = this.bounds();
+            this.topBar("找不同", "右边有一个地方不一样，点它");
+            this.text(centerX, margin + 82, `找到 ${this.score}/6`, 18, palette.muted, "600");
+            const panelGap = width < 720 ? 10 : 22;
+            const panelW = Math.min(420, (width - margin * 2 - panelGap) / 2);
+            const panelH = Math.min(height - margin * 2 - 145, panelW * 1.15);
+            const leftX = centerX - panelGap / 2 - panelW;
+            const rightX = centerX + panelGap / 2;
+            const top = margin + 130;
+            this.drawScenePanel(leftX, top, panelW, panelH, false);
+            const answer = this.drawScenePanel(rightX, top, panelW, panelH, true);
+            answer.setInteractive({ useHandCursor: true });
+            answer.on("pointerdown", () => {
+              this.score += 1;
+              this.praise("眼力真好！");
+              this.time.delayedCall(480, () => {
+                if (this.score >= 6) this.showHome();
+                else this.showSpotDifference(true);
+              });
+            });
+            const blocker = this.add.rectangle(rightX, top, panelW, panelH, 0xffffff, 0.001).setOrigin(0);
+            blocker.setInteractive({ useHandCursor: true });
+            blocker.on("pointerdown", (pointer) => {
+              if (!answer.getBounds().contains(pointer.x, pointer.y)) this.miss("再看看右边");
+            });
+            this.root.add(blocker);
+            answer.setDepth(2);
+          }
+
+          drawScenePanel(x, y, width, height, changed) {
+            const panel = this.add.container(x, y);
+            const bg = this.add.graphics();
+            bg.fillStyle(palette.white, 0.92);
+            bg.fillRoundedRect(0, 0, width, height, 8);
+            bg.lineStyle(2, palette.green, 0.25);
+            bg.strokeRoundedRect(0, 0, width, height, 8);
+            const scene = this.add.graphics();
+            const objects = [
+              { type: "circle", x: 0.28, y: 0.3, color: palette.yellow },
+              { type: "square", x: 0.7, y: 0.34, color: palette.green },
+              { type: "triangle", x: 0.34, y: 0.68, color: palette.coral },
+              { type: "star", x: 0.72, y: 0.72, color: palette.blue }
+            ];
+            const changedIndex = Phaser.Math.Between(0, objects.length - 1);
+            let answerZone = null;
+            objects.forEach((obj, index) => {
+              const ox = obj.x * width;
+              const oy = obj.y * height;
+              const size = clamp(width * 0.13, 24, 46);
+              const color = changed && index === changedIndex ? palette.plum : obj.color;
+              scene.fillStyle(color, 1);
+              if (obj.type === "circle") scene.fillCircle(ox, oy, size * (changed && index === changedIndex ? 0.72 : 1));
+              if (obj.type === "square") scene.fillRoundedRect(ox - size, oy - size, size * 2, size * 2, 8);
+              if (obj.type === "triangle") {
+                scene.fillTriangle(ox, oy - size, ox - size, oy + size, ox + size, oy + size);
+              }
+              if (obj.type === "star") {
+                this.drawStar(scene, ox, oy, 5, size * 0.48, size, color);
+              }
+              if (changed && index === changedIndex) {
+                answerZone = this.add.zone(x + ox, y + oy, size * 2.7, size * 2.7).setOrigin(0.5);
+              }
+            });
+            scene.lineStyle(8, palette.sky, 0.68);
+            scene.lineBetween(width * 0.12, height * 0.86, width * 0.88, height * 0.86);
+            panel.add([bg, scene]);
+            this.root.add(panel);
+            if (answerZone) {
+              this.root.add(answerZone);
+              return answerZone;
+            }
+            return panel;
+          }
+
+          drawStar(g, x, y, points, inner, outer, color) {
+            const vertices = [];
+            for (let i = 0; i < points * 2; i += 1) {
+              const radius = i % 2 === 0 ? outer : inner;
+              const angle = -Math.PI / 2 + (i * Math.PI) / points;
+              vertices.push(new Phaser.Math.Vector2(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius));
+            }
+            g.fillStyle(color, 1);
+            g.fillPoints(vertices, true);
+          }
+        }
+
+        const config = {
+          type: Phaser.AUTO,
+          parent: "game",
+          backgroundColor: "#f4f0e6",
+          scale: {
+            mode: Phaser.Scale.RESIZE,
+            width: window.innerWidth,
+            height: window.innerHeight
+          },
+          render: {
+            antialias: true,
+            pixelArt: false
+          },
+          scene: KidsGameScene
+        };
+
+        if (!window.Phaser) {
+          document.body.innerHTML =
+            '<div class="fallback">Phaser 加载失败。请确认网络可访问 jsDelivr CDN，或稍后重试。</div>';
+          return;
+        }
+
+        new Phaser.Game(config);
+
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", () => {
+            navigator.serviceWorker.register("./sw.js").catch(() => {});
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

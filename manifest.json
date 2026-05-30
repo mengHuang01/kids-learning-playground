@@ -1,0 +1,18 @@
+{
+  "name": "小小学习乐园",
+  "short_name": "学习乐园",
+  "description": "给孩子试玩的 Phaser H5/PWA 学习小游戏原型。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f0e6",
+  "theme_color": "#2d6a4f",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
